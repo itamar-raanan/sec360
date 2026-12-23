@@ -10,6 +10,7 @@ from app.models.endpoint import Endpoint
 from app.models.user import User
 from app.services.compliance_agents import load_required_compliance_agents
 from app.services.siem import queue_change_event
+from app.services.agent_activity import PRODUCT_LABELS, load_agent_activity
 
 
 TRACKING_MARKER_TYPE = "system"
@@ -49,10 +50,14 @@ async def record_change_event(
     return event
 
 
-def _endpoint_state(endpoint: Endpoint, required_keys: set[str]) -> dict[str, Any]:
+def _endpoint_state(endpoint: Endpoint, required_keys: set[str], activity: dict | None = None) -> dict[str, Any]:
     compliance = endpoint.compliance_status
     presence = dict(compliance.agent_presence or {}) if compliance else {}
     products = {key: bool(presence.get(key, False)) for key in sorted(required_keys)}
+    if activity:
+        for product, observation in activity["sources"].items():
+            if product in products and observation["ready"]:
+                products[product] = observation["present"]
     controls = {
         "edr_version_ok": compliance.edr_version_ok if compliance else None,
         "dlp_version_ok": compliance.dlp_version_ok if compliance else None,
@@ -69,6 +74,7 @@ def _endpoint_state(endpoint: Endpoint, required_keys: set[str]) -> dict[str, An
         "compliance_status": compliance.status if compliance else "not_evaluated",
         "products": products,
         "controls": controls,
+        "agent_connection_health": activity,
     }
 
 
@@ -89,6 +95,7 @@ async def _emit_endpoint_changes(
     endpoint_id: str,
     old: dict | None,
     new: dict,
+    skip_products: set[str] | None = None,
 ) -> int:
     count = 0
     common = {
@@ -120,6 +127,8 @@ async def _emit_endpoint_changes(
         count += 1
     old_products = old.get("products", {})
     for product in sorted(new["products"]):
+        if product in (skip_products or set()):
+            continue
         was_present = bool(old_products.get(product, False))
         is_present = bool(new["products"].get(product, False))
         newly_tracked = product not in old_products
@@ -193,6 +202,79 @@ async def _emit_endpoint_changes(
             **common,
         )
         count += 1
+    return count
+
+
+async def _emit_agent_health_changes(db, endpoint_id: str, old: dict | None, new: dict) -> int:
+    health = new["agent_connection_health"]
+    previous = (old or {}).get("agent_connection_health") or {}
+    known = dict(previous.get("incident_states", {}))
+    count = 0
+    common = {
+        "entity_type": "endpoint", "entity_id": endpoint_id,
+        "entity_name": new["hostname"],
+    }
+    for condition, current in health["checks"].items():
+        # Preserve incident state through collector failures, missing timestamps,
+        # and explicit endpoint dispositions. Unknown is not a recovery.
+        if current is None:
+            continue
+        was = known.get(condition)
+        known[condition] = current
+        direction_changed = (
+            condition == "gap" and current and was is True
+            and previous.get("lagging_product") is not None
+            and previous.get("lagging_product") != health["lagging_product"]
+        )
+        if current == was and not direction_changed:
+            continue
+        if not current and was is not True:
+            continue
+        product = next((key for key in PRODUCT_LABELS if condition.startswith(f"{key}_")), None)
+        label = PRODUCT_LABELS.get(product, "Puppet / SentinelOne")
+        details = {
+            "message": health["message"],
+            "puppet_last_seen": health["sources"]["puppet"]["last_seen"],
+            "sentinelone_last_seen": health["sources"]["sentinelone"]["last_seen"],
+            "threshold_hours": health["threshold_hours"],
+            "gap_seconds": health["gap_seconds"], "lagging_product": health["lagging_product"],
+        }
+        if condition == "gap":
+            event_type = "endpoint.agent_connection_gap" if current else "endpoint.agent_connection_gap_resolved"
+            before = {key: previous.get(key) for key in ("gap_seconds", "lagging_product", "threshold_hours")}
+            before.update({
+                "puppet_last_seen": previous.get("sources", {}).get("puppet", {}).get("last_seen"),
+                "sentinelone_last_seen": previous.get("sources", {}).get("sentinelone", {}).get("last_seen"),
+            })
+            after = {key: health[key] for key in ("gap_seconds", "lagging_product", "threshold_hours")}
+            after.update({"puppet_last_seen": details["puppet_last_seen"], "sentinelone_last_seen": details["sentinelone_last_seen"]})
+            if not current:
+                details["message"] = "Puppet and SentinelOne reporting times are back within the configured threshold."
+        else:
+            observation = health["sources"][product]
+            prior_observation = previous.get("sources", {}).get(product, {})
+            timestamp_condition = condition.endswith("timestamp_missing")
+            event_type = (
+                "endpoint.agent_timestamp_missing" if current else "endpoint.agent_timestamp_restored"
+            ) if timestamp_condition else (
+                "endpoint.product_missing" if current else "endpoint.product_added"
+            )
+            before = {"product": product, "present": prior_observation.get("present"), "last_seen": prior_observation.get("last_seen")}
+            after = {"product": product, "present": observation["present"], "last_seen": observation["last_seen"]}
+            details.update({"product": product, "source_identifiers": observation["identifiers"] or prior_observation.get("identifiers", [])})
+            details["message"] = (
+                f"{label} is present, but the source did not provide a reporting timestamp."
+                if timestamp_condition and current else f"{label} reporting timestamp is available again."
+                if timestamp_condition else f"{label} is missing from the latest successfully collected inventory."
+                if current else f"{label} is present in the collected inventory again."
+            )
+        await record_change_event(
+            db, event_type=event_type, action="missing" if current else "restored",
+            severity="warning" if current else "info", source=product or "correlation",
+            before=before, after=after, details=details, **common,
+        )
+        count += 1
+    health["incident_states"] = known
     return count
 
 
@@ -281,7 +363,9 @@ async def _emit_user_changes(db: AsyncSession, user_id: str, old: dict | None, n
 async def capture_inventory_changes(db: AsyncSession) -> int:
     """Compare the current inventory with its last snapshot and emit changes."""
     now = datetime.now(timezone.utc)
+    await db.flush()
     required_keys = {agent.key for agent in await load_required_compliance_agents(db)}
+    activity = await load_agent_activity(db)
     endpoints = (await db.execute(
         select(Endpoint).options(selectinload(Endpoint.compliance_status))
     )).scalars().all()
@@ -296,10 +380,19 @@ async def capture_inventory_changes(db: AsyncSession) -> int:
         entity_id = str(endpoint.id)
         key = ("endpoint", entity_id)
         current_keys.add(key)
-        state = _endpoint_state(endpoint, required_keys)
         snapshot = by_key.get(key)
+        old = snapshot.state if snapshot else None
+        health = activity.for_endpoint(endpoint.id, active=bool(endpoint.is_active and endpoint.lifecycle_state == "active"))
+        state = _endpoint_state(endpoint, required_keys, health)
+        previous_health = (old or {}).get("agent_connection_health") or {}
+        skip_products = {
+            product for product in PRODUCT_LABELS
+            if health["sources"][product]["ready"]
+            or f"{product}_missing" in previous_health.get("incident_states", {})
+        }
         if initialized:
-            emitted += await _emit_endpoint_changes(db, entity_id, snapshot.state if snapshot else None, state)
+            emitted += await _emit_endpoint_changes(db, entity_id, old, state, skip_products)
+        emitted += await _emit_agent_health_changes(db, entity_id, old, state)
         if snapshot:
             snapshot.state = state
             snapshot.updated_at = now

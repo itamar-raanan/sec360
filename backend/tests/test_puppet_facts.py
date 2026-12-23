@@ -48,6 +48,7 @@ async def test_puppet_sync_preserves_canonical_source_and_stores_all_facts(
     collector = PuppetCollector({"base_url": "https://puppetdb.test"}, db_session)
     monkeypatch.setattr(collector, "_fetch_nodes", AsyncMock(return_value=nodes))
     monkeypatch.setattr(collector, "_fetch_facts", AsyncMock(return_value=facts))
+    monkeypatch.setattr("app.collectors.puppet.validate_outbound_url", AsyncMock())
 
     result = await collector.collect()
     await db_session.commit()
@@ -59,6 +60,7 @@ async def test_puppet_sync_preserves_canonical_source_and_stores_all_facts(
     node = await db_session.get(PuppetNode, "finance-01.example.test")
     assert node is not None
     assert node.endpoint_id == endpoint.id
+    assert node.report_timestamp.replace(tzinfo=timezone.utc) == datetime(2026, 9, 14, 10, tzinfo=timezone.utc)
     assert await db_session.scalar(select(func.count()).select_from(PuppetFact)) == 3
     processors = (await db_session.execute(
         select(PuppetFact).where(PuppetFact.name == "processors")

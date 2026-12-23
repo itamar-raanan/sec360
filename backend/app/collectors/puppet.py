@@ -140,6 +140,11 @@ class PuppetCollector:
     def _parse_datetime(value: Any) -> datetime | None:
         if not isinstance(value, str) or not value:
             return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+        except ValueError:
+            return None
 
     @staticmethod
     def _value_type(value: Any) -> str:
@@ -154,10 +159,6 @@ class PuppetCollector:
         if isinstance(value, dict):
             return "object"
         return "string"
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
 
     @staticmethod
     def _os_map(facts: list[dict[str, Any]]) -> dict[str, str]:
@@ -213,7 +214,8 @@ class PuppetCollector:
             report_timestamp = self._parse_datetime(raw.get("report_timestamp"))
             catalog_timestamp = self._parse_datetime(raw.get("catalog_timestamp"))
             facts_timestamp = self._parse_datetime(raw.get("facts_timestamp"))
-            last_seen = report_timestamp or catalog_timestamp or facts_timestamp
+            timestamps = [value for value in (report_timestamp, catalog_timestamp, facts_timestamp) if value]
+            last_seen = max(timestamps) if timestamps else None
             environment = (
                 raw.get("report_environment")
                 or raw.get("catalog_environment")
@@ -228,7 +230,7 @@ class PuppetCollector:
                 endpoint = Endpoint(
                     hostname=certname,
                     os_version=os_map.get(certname),
-                    last_seen=last_seen or synced_at,
+                    last_seen=last_seen,
                     source="puppet",
                 )
                 self.db.add(endpoint)
@@ -242,7 +244,7 @@ class PuppetCollector:
                 # ownership away from JumpCloud, AD, or another inventory source.
                 if not endpoint.os_version and os_map.get(certname):
                     endpoint.os_version = os_map[certname]
-                if endpoint.source == "puppet" and last_seen:
+                if endpoint.source == "puppet":
                     endpoint.last_seen = last_seen
 
             puppet_node = existing_nodes.get(certname)

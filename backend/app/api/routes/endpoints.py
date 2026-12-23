@@ -11,6 +11,7 @@ from app.models.endpoint import Endpoint
 from app.models.agent import SecurityAgent
 from app.schemas.endpoint import EndpointResponse, EndpointDetail, AgentSummary, AgentDetail
 from app.services.endpoint_inventory import current_endpoint_clause
+from app.services.agent_activity import load_agent_activity
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/endpoints", tags=["endpoints"])
@@ -100,16 +101,11 @@ async def list_endpoints(
     )
     endpoints = result.scalars().all()
     endpoint_ids = [endpoint.id for endpoint in endpoints]
-    puppet_activity = {}
-    if endpoint_ids:
-        from app.models.puppet import PuppetNode
-        puppet_activity = dict((await db.execute(
-            select(PuppetNode.endpoint_id, func.max(PuppetNode.synced_at))
-            .where(PuppetNode.endpoint_id.in_(endpoint_ids))
-            .group_by(PuppetNode.endpoint_id)
-        )).all())
+    activity = await load_agent_activity(db, endpoint_ids)
     payload = []
     for endpoint in endpoints:
+        health = activity.for_endpoint(endpoint.id)
+        puppet = health["sources"]["puppet"]
         exclusions = list(endpoint.compliance_exclusions or [])
         full_exclusion = next((item for item in exclusions if item.agent_key == "*"), None)
         agent_exclusions = [item for item in exclusions if item.agent_key != "*"]
@@ -117,8 +113,9 @@ async def list_endpoints(
         payload.append(
             EndpointResponse.model_validate(endpoint).model_copy(
                 update={
-                    "puppet_managed": endpoint.id in puppet_activity,
-                    "puppet_last_seen": puppet_activity.get(endpoint.id),
+                    "puppet_managed": puppet["present"],
+                    "puppet_last_seen": datetime.fromisoformat(puppet["last_seen"].replace("Z", "+00:00")) if puppet["last_seen"] else None,
+                    "agent_connection_health": health,
                     "compliance_excluded": full_exclusion is not None,
                     "excluded_agents": [item.agent_key for item in agent_exclusions],
                     "compliance_exclusion_reason": newest_exclusion.reason if newest_exclusion else None,
@@ -162,12 +159,12 @@ async def get_endpoint(
     detail.compliance_exclusion_changed_at = newest_exclusion.created_at if newest_exclusion else None
     detail.compliance_exclusion_changed_by = newest_exclusion.created_by if newest_exclusion else None
 
-    from app.models.puppet import PuppetNode
-    puppet_last_seen = (await db.execute(
-        select(func.max(PuppetNode.synced_at)).where(PuppetNode.endpoint_id == endpoint.id)
-    )).scalar_one_or_none()
-    detail.puppet_managed = puppet_last_seen is not None
-    detail.puppet_last_seen = puppet_last_seen
+    activity = await load_agent_activity(db, [endpoint.id])
+    health = activity.for_endpoint(endpoint.id, active=bool(endpoint.is_active and endpoint.lifecycle_state == "active"))
+    detail.puppet_managed = health["sources"]["puppet"]["present"]
+    puppet_seen = health["sources"]["puppet"]["last_seen"]
+    detail.puppet_last_seen = datetime.fromisoformat(puppet_seen.replace("Z", "+00:00")) if puppet_seen else None
+    detail.agent_connection_health = health
 
     # Build per-product agent breakdown
     for agent in endpoint.agents:

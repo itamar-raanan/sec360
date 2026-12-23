@@ -683,6 +683,7 @@ const PRODUCT_LABELS: Record<string, string> = {
   symantec_dlp: 'Symantec DLP',
   symantec: 'Symantec DLP',
   symantec_wss: 'Symantec WSS',
+  puppet: 'Puppet',
 }
 
 function productLabel(value: unknown) {
@@ -695,6 +696,10 @@ function changeEventLabel(item: ChangeEventEntry) {
   switch (item.event_type) {
     case 'endpoint.product_added': return `${product} detected`
     case 'endpoint.product_missing': return `${product} missing`
+    case 'endpoint.agent_connection_gap': return 'Puppet / SentinelOne reporting gap'
+    case 'endpoint.agent_connection_gap_resolved': return 'Reporting gap resolved'
+    case 'endpoint.agent_timestamp_missing': return `${product} reporting time unavailable`
+    case 'endpoint.agent_timestamp_restored': return `${product} reporting time restored`
     case 'user.enabled': return 'User enabled'
     case 'user.disabled': return 'User disabled'
     case 'endpoint.dlp_exclusion_added': return 'DLP exclusion added'
@@ -710,6 +715,16 @@ function changeEventLabel(item: ChangeEventEntry) {
 function changeValue(item: ChangeEventEntry, phase: 'before' | 'after') {
   const value = item[phase]
   if (!value) return 'Not recorded'
+  if (item.event_type.startsWith('endpoint.agent_connection_gap')) {
+    const gap = typeof value.gap_seconds === 'number' ? `${(value.gap_seconds / 3600).toFixed(1)} hours` : 'Unavailable'
+    const lagging = value.lagging_product ? ` · ${productLabel(value.lagging_product)} behind` : ''
+    const timestamps = [['Puppet', 'puppet_last_seen'], ['SentinelOne', 'sentinelone_last_seen']]
+      .map(([label, key]) => `${label}: ${value[key] ? new Date(String(value[key])).toLocaleString() : 'Not reported'}`)
+    return [`Gap: ${gap}${lagging}`, ...timestamps].join(' · ')
+  }
+  if (item.event_type.startsWith('endpoint.agent_timestamp_')) {
+    return value.last_seen ? new Date(String(value.last_seen)).toLocaleString() : 'Not reported'
+  }
 
   if (item.event_type === 'endpoint.product_added' || item.event_type === 'endpoint.product_missing') {
     const product = productLabel(value.product ?? item.details?.product)
@@ -784,6 +799,7 @@ function ChangeLogTab() {
   const { data, isLoading } = useQuery<{ total: number; items: ChangeEventEntry[] }>({
     queryKey: ['security-change-events', page, category],
     queryFn: () => apiClient.get(`/settings/change-events?${query}`).then(r => r.data),
+    refetchInterval: 60_000,
   })
   const total = data?.total ?? 0
   const items = data?.items ?? []
@@ -821,7 +837,7 @@ function ChangeLogTab() {
               <tbody>{items.map(item => (
                 <tr key={item.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-zinc-400">{fmtDate(item.timestamp)}</td>
-                  <td className="px-4 py-3"><div className="flex items-center gap-2 text-xs font-medium text-zinc-200"><span className={`h-1.5 w-1.5 rounded-full ${item.severity === 'warning' ? 'bg-amber-400' : item.severity === 'error' ? 'bg-red-400' : 'bg-sky-400'}`} />{changeEventLabel(item)}</div>{item.details?.reason ? <div className="mt-1 max-w-[220px] truncate text-[10px] text-zinc-500" title={String(item.details.reason)}>Reason: {String(item.details.reason)}</div> : null}</td>
+                  <td className="px-4 py-3"><div className="flex items-center gap-2 text-xs font-medium text-zinc-200"><span className={`h-1.5 w-1.5 rounded-full ${item.severity === 'warning' ? 'bg-amber-400' : item.severity === 'error' ? 'bg-red-400' : 'bg-sky-400'}`} />{changeEventLabel(item)}</div>{item.details?.message ? <div className="mt-1 max-w-[300px] text-xs leading-5 text-zinc-400">{String(item.details.message)}</div> : null}{item.details?.reason ? <div className="mt-1 max-w-[220px] truncate text-[10px] text-zinc-500" title={String(item.details.reason)}>Reason: {String(item.details.reason)}</div> : null}</td>
                   <td className="px-4 py-3"><div className="text-xs text-zinc-200">{item.entity_name ?? item.entity_id}</div><div className="text-[10px] capitalize text-zinc-600">{item.entity_type}</div></td>
                   <td className="px-4 py-3 text-xs text-zinc-400">{item.actor_email ?? item.source}</td>
                   <td className="max-w-[240px] px-4 py-3 text-xs text-zinc-500">{changeValue(item, 'before')}</td>

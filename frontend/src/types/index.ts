@@ -72,6 +72,13 @@ export interface Endpoint {
   source: string | null
   puppet_managed: boolean
   puppet_last_seen: string | null
+  agent_connection_health?: {
+    status: string
+    message: string
+    threshold_hours: number
+    gap_seconds: number | null
+    lagging_product: string | null
+  } | null
   lifecycle_state: 'active' | 'stale' | 'ignored' | 'decommissioned'
   lifecycle_reason: string | null
   lifecycle_changed_at: string | null

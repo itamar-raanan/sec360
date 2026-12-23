@@ -472,17 +472,17 @@ export function EndpointDetailPanel({ endpointId }: { endpointId: string }) {
     ...(primaryActivity
       ? [{ label: primaryActivity.label, color: 'text-emerald-500', val: primaryActivity.lastSeen }]
       : []),
-    ...(connected.has('sentinelone') && productEnabled('S1') && ep.source !== 'sentinelone'
-      ? [{ label: 'SentinelOne', color: 'text-emerald-500', val: ep.sentinelone?.last_seen ?? null, fallback: ep.sentinelone?.installed ? 'No data' : 'Not installed' }]
+    ...(connected.has('sentinelone') && productEnabled('S1') && primaryActivity?.integrationType !== 'sentinelone'
+      ? [{ label: 'SentinelOne', color: 'text-emerald-500', val: ep.sentinelone?.last_seen ?? null, fallback: ep.sentinelone?.installed ? 'No reporting time' : 'Missing from inventory' }]
       : []),
     ...(connected.has('symantec_dlp') && productEnabled('DLP') && ep.source !== 'symantec'
       ? [{ label: 'DLP', color: 'text-yellow-600', val: ep.symantec_dlp?.last_seen ?? null, fallback: ep.symantec_dlp?.installed ? 'No data' : 'Not installed' }]
       : []),
     ...(connected.has('sentinelone') && productEnabled('WSS')
-      ? [{ label: 'WSS', color: 'text-orange-500', val: ep.symantec_wss?.last_seen ?? null, fallback: ep.symantec_wss?.installed ? 'No data' : 'Not installed' }]
+      ? [{ label: 'WSS inventory', color: 'text-orange-500', val: ep.symantec_wss?.last_seen ?? null, fallback: ep.symantec_wss?.installed ? 'No data' : 'Not installed' }]
       : []),
-    ...(connected.has('puppet') && ep.puppet_managed && ep.source !== 'puppet'
-      ? [{ label: 'Puppet', color: 'text-amber-500', val: ep.puppet_last_seen }]
+    ...(connected.has('puppet') && primaryActivity?.integrationType !== 'puppet'
+      ? [{ label: 'Puppet report', color: 'text-amber-500', val: ep.puppet_last_seen, fallback: ep.puppet_managed ? 'No reporting time' : 'Missing from inventory' }]
       : []),
   ]
 
@@ -601,12 +601,17 @@ export function EndpointDetailPanel({ endpointId }: { endpointId: string }) {
 
             <div className="space-y-1.5">
               <SectionHeader>Last Activity</SectionHeader>
+              {ep.agent_connection_health && ['gap', 'missing', 'timestamp_missing'].includes(ep.agent_connection_health.status) && (
+                <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-300">
+                  {ep.agent_connection_health.message}
+                </div>
+              )}
               <div className="bg-zinc-900/70 rounded-xl border border-white/[0.08]/50 divide-y divide-gray-700/40">
                 {lastActivitySources.map(({ label, color, val, fallback }) => (
                   <div key={label} className="flex items-center gap-3 px-4 py-2.5">
                     <Clock className={`w-3.5 h-3.5 ${color} flex-shrink-0`} />
                     <span className="text-xs text-zinc-500 w-24 flex-shrink-0">{label}</span>
-                    <span className={`text-sm ${val ? 'text-zinc-200' : 'text-zinc-600'}`}>
+                    <span title={val ? new Date(val).toLocaleString() : undefined} className={`text-sm ${val ? 'text-zinc-200' : 'text-zinc-600'}`}>
                       {val ? relTime(val) : (fallback ?? 'No data')}
                     </span>
                   </div>

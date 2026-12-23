@@ -529,7 +529,7 @@ class SentinelOneCollector(BaseCollector):
                     ip_address=ip,
                     all_ips=all_ips_str,
                     external_ip=external_ip,
-                    last_seen=last_seen or datetime.now(timezone.utc),
+                    last_seen=last_seen,
                     last_reboot=last_reboot,
                     source="sentinelone",
                     tags=tags_str,

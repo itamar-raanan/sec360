@@ -107,6 +107,7 @@ class PersonalApiKeyCreate(BaseModel):
 
 class SystemSettingsIn(BaseModel):
     offline_threshold_hours: Optional[int] = None
+    agent_connection_gap_hours: Optional[int] = Field(default=None, ge=1, le=720)
     risk_weight_no_edr: Optional[float] = None
     risk_weight_edr_version: Optional[float] = None
     risk_weight_no_dlp: Optional[float] = None
@@ -138,6 +139,7 @@ class SystemSettingsOut(BaseModel):
     model_config = {"from_attributes": True}
 
     offline_threshold_hours: int
+    agent_connection_gap_hours: int
     risk_weight_no_edr: float
     risk_weight_edr_version: float
     risk_weight_no_dlp: float
@@ -747,6 +749,10 @@ async def update_system_settings(
         from app.engines.risk import update_all_risk_scores
 
         await update_all_risk_scores(db)
+    if "agent_connection_gap_hours" in changes and not compliance_changed:
+        from app.services.change_tracking import capture_inventory_changes
+
+        await capture_inventory_changes(db)
     return SystemSettingsOut.model_validate(cfg)
 
 
@@ -996,7 +1002,11 @@ async def get_change_events(
 ):
     query = select(ChangeEvent)
     visible_event_types = {
-        "agents": {"endpoint.product_added", "endpoint.product_missing"},
+        "agents": {
+            "endpoint.product_added", "endpoint.product_missing",
+            "endpoint.agent_connection_gap", "endpoint.agent_connection_gap_resolved",
+            "endpoint.agent_timestamp_missing", "endpoint.agent_timestamp_restored",
+        },
         "users": {"user.enabled", "user.disabled"},
         "dlp": {
             "endpoint.dlp_exclusion_added",

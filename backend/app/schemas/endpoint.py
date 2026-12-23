@@ -77,6 +77,7 @@ class EndpointResponse(EndpointBase):
     source: Optional[str] = None
     puppet_managed: bool = False
     puppet_last_seen: Optional[datetime] = None
+    agent_connection_health: Optional[dict] = None
     lifecycle_state: str = "active"
     lifecycle_reason: Optional[str] = None
     lifecycle_changed_at: Optional[datetime] = None

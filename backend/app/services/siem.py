@@ -36,7 +36,7 @@ def change_event_to_ecs(event: ChangeEvent) -> dict[str, Any]:
         else "iam" if event.entity_type == "user"
         else "configuration"
     )
-    message = f"{event.event_type} for {event.entity_name or event.entity_id}"
+    message = (event.details or {}).get("message") or f"{event.event_type} for {event.entity_name or event.entity_id}"
     document: dict[str, Any] = {
         "@timestamp": _iso(event.timestamp),
         "ecs": {"version": ECS_VERSION},

@@ -52,6 +52,7 @@ async def init_db():
             "ALTER TABLE auth_users         ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE endpoints          ADD COLUMN IF NOT EXISTS source           VARCHAR(50)  DEFAULT 'jumpcloud'",
             "ALTER TABLE endpoints          ADD COLUMN IF NOT EXISTS serial_number    VARCHAR(100)",
+            "ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS agent_connection_gap_hours INTEGER NOT NULL DEFAULT 24",
             "ALTER TABLE endpoints          ADD COLUMN IF NOT EXISTS owner_assignment_source VARCHAR(50)",
             "ALTER TABLE endpoints          ADD COLUMN IF NOT EXISTS owner_assignment_confidence FLOAT",
             "ALTER TABLE endpoints          ADD COLUMN IF NOT EXISTS owner_assignment_evidence VARCHAR(500)",

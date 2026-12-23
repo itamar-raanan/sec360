@@ -25,11 +25,17 @@ export function primaryEndpointActivity(
   connected: ReadonlySet<string>,
   enabledProductTags: readonly EndpointProductTag[],
 ): EndpointActivitySource | null {
-  if (!ep.source || !ep.last_seen) return null
+  if (!ep.source) return null
   const definition = ENDPOINT_SOURCES[ep.source]
   if (!definition || !connected.has(definition.integrationType)) return null
   if (definition.productTag && !enabledProductTags.includes(definition.productTag)) return null
-  return { ...definition, lastSeen: ep.last_seen }
+  const lastSeen = ep.source === 'puppet'
+    ? ep.puppet_last_seen
+    : ep.source === 'sentinelone'
+      ? (ep.agents ?? []).filter(agent => agent.product_name === 'sentinelone' && agent.last_seen)
+        .map(agent => agent.last_seen!).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
+      : ep.last_seen
+  return lastSeen ? { ...definition, lastSeen } : null
 }
 
 export function connectedLastActivity(
@@ -47,8 +53,7 @@ export function connectedLastActivity(
     const sourceConnected = (
       (agent.product_name === 'sentinelone' && connected.has('sentinelone') && enabledProductTags.includes('S1'))
       || (agent.product_name === 'symantec' && connected.has('symantec_dlp') && enabledProductTags.includes('DLP'))
-      // WSS presence is discovered through the SentinelOne integration.
-      || (agent.product_name === 'symantec_wss' && connected.has('sentinelone') && enabledProductTags.includes('WSS'))
+      // WSS last_seen is an inventory scan, not device communication.
     )
     if (sourceConnected && agent.last_seen) observations.push(agent.last_seen)
   }

@@ -251,6 +251,16 @@ Product filters are created from the currently connected product scope. For exam
 
 SEC360 does **not** hide endpoints based on a 60-day or other last-seen window. All active inventory records remain visible so analysts can identify old devices and clean them from their source systems. Records intentionally retired from SEC360 are excluded from the current inventory.
 
+#### Puppet / SentinelOne reporting health
+
+Endpoint cards compare SentinelOne's source-reported last-active time with the latest Puppet report, catalog, or facts timestamp. Inventory import time is kept separate and never substitutes for a missing agent reporting timestamp. WSS application-inventory scan time is not treated as endpoint communication.
+
+The default warning threshold is a difference of **more than 24 hours**, adjustable from 1–720 hours under **Settings → Platform → Endpoint monitoring**. The Change Log's Agents category shows the lagging product, both source timestamps, the gap, and recovery when the times return within the threshold. It also records Puppet or SentinelOne missing from collected inventory, reappearance, and unavailable/restored reporting timestamps.
+
+Checks apply to active endpoints and enabled integrations that have synchronized and are currently connected. Disabled, never-synchronized, or failed integrations are not interpreted as missing agents, and an unavailable comparison does not close an existing warning. Repeated observations do not create duplicate warnings; a reversal of the lagging product is logged as a new warning. Missing from inventory does not prove that an agent was uninstalled or is offline. These checks do not change compliance or risk calculations.
+
+After upgrading, synchronize Puppet and SentinelOne once to refresh their source timestamps. Existing issues are recorded once on the first evaluable observation. Events use the existing SIEM delivery queue when forwarding is enabled.
+
 ### Users
 
 The Users page provides:
@@ -556,6 +566,8 @@ The Change Log intentionally focuses on high-signal changes:
 
 - Endpoint security product added.
 - Endpoint security product missing after previously being present.
+- Puppet / SentinelOne reporting-time gaps above the configured threshold and their recovery.
+- Puppet / SentinelOne missing-inventory and reporting-timestamp availability changes.
 - User enabled.
 - User disabled.
 - DLP or related compliance exclusion added, changed, or removed.
@@ -563,7 +575,7 @@ The Change Log intentionally focuses on high-signal changes:
 
 Each event shows the meaningful before/after difference rather than dumping the complete source object. DLP pattern changes contain the exact changed fields and values. The policy actor is included when the source database supplies `modified_by`.
 
-SEC360 persists entity snapshots, so the first collected baseline does not generate false “new missing product” events. Changes are emitted only after a previously known state actually transitions.
+SEC360 persists entity snapshots, so generic product observations establish a baseline rather than generating false change events. Puppet / SentinelOne health checks also report existing, verifiable issues once on their first observation; subsequent warnings and recoveries are transition-based.
 
 ### Audit Log
 

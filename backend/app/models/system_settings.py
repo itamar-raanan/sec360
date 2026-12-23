@@ -12,6 +12,7 @@ class SystemSettings(Base):
 
     # Compliance / risk weights (must sum ≤ 100)
     offline_threshold_hours: Mapped[int] = mapped_column(Integer, default=24)
+    agent_connection_gap_hours: Mapped[int] = mapped_column(Integer, default=24)
     risk_weight_no_edr: Mapped[float] = mapped_column(Float, default=30.0)
     risk_weight_edr_version: Mapped[float] = mapped_column(Float, default=20.0)
     risk_weight_no_dlp: Mapped[float] = mapped_column(Float, default=25.0)

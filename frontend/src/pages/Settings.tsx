@@ -64,6 +64,7 @@ interface CreatedPersonalApiKey extends PersonalApiKey {
 
 interface SystemSettings {
   offline_threshold_hours: number
+  agent_connection_gap_hours: number
   risk_weight_no_edr: number
   risk_weight_edr_version: number
   risk_weight_no_dlp: number
@@ -1083,6 +1084,9 @@ function PlatformTab() {
       <Section title="Endpoint monitoring">
         <Field label="Offline threshold" hint="Hours before an endpoint is considered offline">
           <NumberInput value={form.offline_threshold_hours} min={1} max={720} onChange={v => set('offline_threshold_hours', v)} suffix="hours" />
+        </Field>
+        <Field label="Puppet / SentinelOne reporting gap" hint="Log a warning when the sources’ reporting timestamps differ by more than this amount. Missing agents and recovery are also logged.">
+          <NumberInput value={form.agent_connection_gap_hours ?? 24} min={1} max={720} onChange={v => set('agent_connection_gap_hours', v)} suffix="hours" />
         </Field>
       </Section>
 
